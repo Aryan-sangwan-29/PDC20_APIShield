@@ -633,3 +633,267 @@ renderWorkspaceTabs = function () {
 
   setTimeout(() => drawStorageCharts(d), 40);
 };
+
+// ===== LIVE STREAMING TIME-SERIES GRAPHS (Rolling 30-point History) =====
+const liveHistory = {}; // { [apiId]: { labels: [], ok: [], blocked: [], latency: [], bytes: [], cumBytes: [] } }
+let liveLastTotalBytes = {};
+let liveCharts = { traffic: null, status: null, latency: null, payload: null, storage: null };
+
+function getOrInitHistory(apiId, d) {
+  if (!liveHistory[apiId]) {
+    const logs = [...(d.logs || [])].slice(-20);
+    const labels = [];
+    const ok = [];
+    const blocked = [];
+    const latency = [];
+    const bytes = [];
+    const cumBytes = [];
+    let running = 0;
+
+    if (logs.length) {
+      logs.forEach((l) => {
+        const dt = l.created_at ? new Date(l.created_at) : new Date();
+        labels.push(dt.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+        const isBad = l.blocked || l.status >= 400;
+        ok.push(isBad ? 0 : 1);
+        blocked.push(isBad ? 1 : 0);
+        latency.push(Number(l.latency_ms || 0));
+        const b = Number(l.payload_bytes || 0);
+        bytes.push(b);
+        running += b;
+        cumBytes.push(running);
+      });
+    } else {
+      const now = new Date().toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      labels.push(now);
+      ok.push(0);
+      blocked.push(0);
+      latency.push(0);
+      bytes.push(0);
+      cumBytes.push(0);
+    }
+
+    liveHistory[apiId] = { labels, ok, blocked, latency, bytes, cumBytes };
+    liveLastTotalBytes[apiId] = Number(d.stats?.total_bytes || running);
+  }
+  return liveHistory[apiId];
+}
+
+function pushLiveTick(apiId, d) {
+  const h = getOrInitHistory(apiId, d);
+  const nowLabel = new Date().toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const latestLog = (d.logs || [])[0];
+
+  const isBad = latestLog ? (latestLog.blocked || latestLog.status >= 400) : false;
+  const lat = latestLog ? Number(latestLog.latency_ms || 0) : 0;
+  const b = latestLog ? Number(latestLog.payload_bytes || 0) : 0;
+  const totalBytes = Number(d.stats?.total_bytes || (h.cumBytes[h.cumBytes.length - 1] || 0));
+
+  h.labels.push(nowLabel);
+  h.ok.push(latestLog ? (isBad ? 0 : 1) : 0);
+  h.blocked.push(latestLog ? (isBad ? 1 : 0) : 0);
+  h.latency.push(lat);
+  h.bytes.push(b);
+  h.cumBytes.push(totalBytes);
+
+  const MAX_POINTS = 30;
+  if (h.labels.length > MAX_POINTS) {
+    h.labels.shift();
+    h.ok.shift();
+    h.blocked.shift();
+    h.latency.shift();
+    h.bytes.shift();
+    h.cumBytes.shift();
+  }
+}
+
+function updateOrCreateLiveCharts(apiId, d) {
+  if (typeof Chart === "undefined") return;
+  const h = getOrInitHistory(apiId, d);
+  const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+  const textCol = isDark ? "#cbd5e1" : "#334155";
+  const gridCol = isDark ? "rgba(148,163,184,0.12)" : "rgba(15,23,42,0.08)";
+
+  const commonOpts = {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: false,
+    plugins: { legend: { labels: { color: textCol } } },
+    scales: {
+      x: { ticks: { color: textCol, maxTicksLimit: 10 }, grid: { color: gridCol } },
+      y: { beginAtZero: true, ticks: { color: textCol }, grid: { color: gridCol } },
+    },
+  };
+
+  // 1. Traffic & Threat Flow (Scrolling)
+  const tCanvas = $("trafficChartCanvas");
+  if (tCanvas) {
+    if (liveCharts.traffic && liveCharts.traffic.canvas === tCanvas) {
+      liveCharts.traffic.data.labels = h.labels;
+      liveCharts.traffic.data.datasets[0].data = h.ok;
+      liveCharts.traffic.data.datasets[1].data = h.blocked;
+      liveCharts.traffic.update("none");
+    } else {
+      if (liveCharts.traffic) liveCharts.traffic.destroy();
+      liveCharts.traffic = new Chart(tCanvas, {
+        type: "line",
+        data: {
+          labels: h.labels,
+          datasets: [
+            {
+              label: "Clean Requests (2xx)",
+              data: h.ok,
+              borderColor: "#38bdf8",
+              backgroundColor: "rgba(56, 189, 248, 0.22)",
+              fill: true,
+              tension: 0.35,
+              pointRadius: 3,
+            },
+            {
+              label: "Blocked / Errors",
+              data: h.blocked,
+              borderColor: "#f43f5e",
+              backgroundColor: "rgba(244, 63, 94, 0.22)",
+              fill: true,
+              tension: 0.35,
+              pointRadius: 3,
+            },
+          ],
+        },
+        options: commonOpts,
+      });
+    }
+  }
+
+  // 2. Response Health Doughnut
+  const sCanvas = $("statusChartCanvas");
+  if (sCanvas) {
+    const okCount = Math.max(0, d.stats.total_requests - d.stats.error_requests - d.stats.blocked_requests);
+    const pieData = [okCount || (d.stats.total_requests === 0 ? 1 : 0), d.stats.blocked_requests, d.stats.error_requests];
+    if (liveCharts.status && liveCharts.status.canvas === sCanvas) {
+      liveCharts.status.data.datasets[0].data = pieData;
+      liveCharts.status.update("none");
+    } else {
+      if (liveCharts.status) liveCharts.status.destroy();
+      liveCharts.status = new Chart(sCanvas, {
+        type: "doughnut",
+        data: {
+          labels: ["Clean 2xx", "Blocked (WAF/RL)", "Errors (4xx/5xx)"],
+          datasets: [{ data: pieData, backgroundColor: ["#34d399", "#f43f5e", "#f59e0b"], borderWidth: 0 }],
+        },
+        options: { responsive: true, maintainAspectRatio: false, animation: false, plugins: { legend: { position: "bottom", labels: { color: textCol } } } },
+      });
+    }
+  }
+
+  // 3. Live Latency Fluctuation (Scrolling)
+  const lCanvas = $("latencyChartCanvas");
+  if (lCanvas) {
+    if (liveCharts.latency && liveCharts.latency.canvas === lCanvas) {
+      liveCharts.latency.data.labels = h.labels;
+      liveCharts.latency.data.datasets[0].data = h.latency;
+      liveCharts.latency.update("none");
+    } else {
+      if (liveCharts.latency) liveCharts.latency.destroy();
+      liveCharts.latency = new Chart(lCanvas, {
+        type: "line",
+        data: {
+          labels: h.labels,
+          datasets: [
+            {
+              label: "Latency (ms)",
+              data: h.latency,
+              borderColor: "#a855f7",
+              backgroundColor: "rgba(168, 85, 247, 0.22)",
+              fill: true,
+              tension: 0.38,
+              pointRadius: 4,
+              pointBackgroundColor: "#c084fc",
+            },
+          ],
+        },
+        options: commonOpts,
+      });
+    }
+  }
+
+  // 4. Payload Size per Tick (Scrolling Bar)
+  const pCanvas = $("payloadBarCanvas");
+  if (pCanvas) {
+    if (liveCharts.payload && liveCharts.payload.canvas === pCanvas) {
+      liveCharts.payload.data.labels = h.labels;
+      liveCharts.payload.data.datasets[0].data = h.bytes;
+      liveCharts.payload.update("none");
+    } else {
+      if (liveCharts.payload) liveCharts.payload.destroy();
+      liveCharts.payload = new Chart(pCanvas, {
+        type: "bar",
+        data: {
+          labels: h.labels,
+          datasets: [
+            {
+              label: "Payload Size (bytes)",
+              data: h.bytes,
+              backgroundColor: "rgba(56, 189, 248, 0.72)",
+              borderColor: "#38bdf8",
+              borderWidth: 1,
+              borderRadius: 6,
+            },
+          ],
+        },
+        options: commonOpts,
+      });
+    }
+  }
+
+  // 5. Cumulative Storage Growth (Scrolling Area)
+  const gCanvas = $("storageGrowthCanvas");
+  if (gCanvas) {
+    if (liveCharts.storage && liveCharts.storage.canvas === gCanvas) {
+      liveCharts.storage.data.labels = h.labels;
+      liveCharts.storage.data.datasets[0].data = h.cumBytes;
+      liveCharts.storage.update("none");
+    } else {
+      if (liveCharts.storage) liveCharts.storage.destroy();
+      liveCharts.storage = new Chart(gCanvas, {
+        type: "line",
+        data: {
+          labels: h.labels,
+          datasets: [
+            {
+              label: "Total Stored Data (bytes)",
+              data: h.cumBytes,
+              borderColor: "#34d399",
+              backgroundColor: "rgba(52, 211, 153, 0.2)",
+              fill: true,
+              tension: 0.35,
+              pointRadius: 3,
+            },
+          ],
+        },
+        options: commonOpts,
+      });
+    }
+  }
+}
+
+// Override old draw functions to use rolling history
+drawLiveCharts = function (d) {
+  if (state.activeApiId) updateOrCreateLiveCharts(state.activeApiId, d);
+};
+drawStorageCharts = function (d) {
+  if (state.activeApiId) updateOrCreateLiveCharts(state.activeApiId, d);
+};
+
+// Smooth 2-second live ticker so graphs continuously build left-to-right
+setInterval(async () => {
+  if (!state.user || !state.activeApiId) return;
+  const ws = $("workspace");
+  if (!ws || ws.classList.contains("hidden")) return;
+  try {
+    const fresh = await api(`/api/apis/${state.activeApiId}`);
+    state.detail = fresh;
+    pushLiveTick(state.activeApiId, fresh);
+    updateOrCreateLiveCharts(state.activeApiId, fresh);
+  } catch {}
+}, 2000);
