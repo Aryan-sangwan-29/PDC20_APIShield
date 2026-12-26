@@ -361,3 +361,164 @@ setInterval(async () => {
     renderWorkspaceTabs();
   } catch {}
 }, 5000);
+
+let trafficChart = null;
+let statusChart = null;
+let latencyChart = null;
+
+function destroyCharts() {
+  if (trafficChart) { trafficChart.destroy(); trafficChart = null; }
+  if (statusChart) { statusChart.destroy(); statusChart = null; }
+  if (latencyChart) { latencyChart.destroy(); latencyChart = null; }
+}
+
+function drawLiveCharts(d) {
+  if (typeof Chart === "undefined") return;
+  const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+  const textCol = isDark ? "#cbd5e1" : "#334155";
+  const gridCol = isDark ? "rgba(148,163,184,0.12)" : "rgba(15,23,42,0.08)";
+
+  const logs = [...(d.logs || [])].reverse();
+  const labels = logs.length
+    ? logs.map((l, i) => {
+        const dt = l.created_at ? new Date(l.created_at) : null;
+        return dt && !isNaN(dt) ? dt.toLocaleTimeString([], { hour12: false, minute: "2-digit", second: "2-digit" }) : `#${i + 1}`;
+      })
+    : ["Start"];
+  const latencyData = logs.length ? logs.map((l) => Number(l.latency_ms || 0)) : [0];
+  const okSeries = logs.length ? logs.map((l) => (l.blocked || l.status >= 400 ? 0 : 1)) : [0];
+  const blockedSeries = logs.length ? logs.map((l) => (l.blocked || l.status >= 400 ? 1 : 0)) : [0];
+
+  const tCanvas = $("trafficChartCanvas");
+  if (tCanvas) {
+    if (trafficChart) trafficChart.destroy();
+    trafficChart = new Chart(tCanvas, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "Clean Requests (2xx)",
+            data: okSeries,
+            borderColor: "#38bdf8",
+            backgroundColor: "rgba(56, 189, 248, 0.22)",
+            fill: true,
+            tension: 0.38,
+            pointRadius: 3,
+          },
+          {
+            label: "Blocked / Errors",
+            data: blockedSeries,
+            borderColor: "#f43f5e",
+            backgroundColor: "rgba(244, 63, 94, 0.22)",
+            fill: true,
+            tension: 0.38,
+            pointRadius: 3,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: textCol } } },
+        scales: {
+          x: { ticks: { color: textCol, maxTicksLimit: 8 }, grid: { color: gridCol } },
+          y: { beginAtZero: true, ticks: { color: textCol, stepSize: 1 }, grid: { color: gridCol } },
+        },
+      },
+    });
+  }
+
+  const sCanvas = $("statusChartCanvas");
+  if (sCanvas) {
+    if (statusChart) statusChart.destroy();
+    const okCount = Math.max(0, d.stats.total_requests - d.stats.error_requests - d.stats.blocked_requests);
+    statusChart = new Chart(sCanvas, {
+      type: "doughnut",
+      data: {
+        labels: ["Clean 2xx", "Blocked (WAF/RL)", "Errors (4xx/5xx)"],
+        datasets: [
+          {
+            data: [okCount || (d.stats.total_requests === 0 ? 1 : 0), d.stats.blocked_requests, d.stats.error_requests],
+            backgroundColor: ["#34d399", "#f43f5e", "#f59e0b"],
+            borderWidth: 0,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { position: "bottom", labels: { color: textCol } } },
+      },
+    });
+  }
+
+  const lCanvas = $("latencyChartCanvas");
+  if (lCanvas) {
+    if (latencyChart) latencyChart.destroy();
+    latencyChart = new Chart(lCanvas, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "Latency (ms)",
+            data: latencyData,
+            borderColor: "#a855f7",
+            backgroundColor: "rgba(168, 85, 247, 0.2)",
+            fill: true,
+            tension: 0.4,
+            pointRadius: 4,
+            pointBackgroundColor: "#c084fc",
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: textCol } } },
+        scales: {
+          x: { ticks: { color: textCol, maxTicksLimit: 8 }, grid: { color: gridCol } },
+          y: { beginAtZero: true, ticks: { color: textCol }, grid: { color: gridCol } },
+        },
+      },
+    });
+  }
+}
+
+const origRenderTabs = renderWorkspaceTabs;
+renderWorkspaceTabs = function () {
+  origRenderTabs();
+  const d = state.detail;
+  if (!d) return;
+
+  const overview = $("tab-overview");
+  if (overview) {
+    overview.insertAdjacentHTML(
+      "afterbegin",
+      `<div class="charts-grid">
+        <div class="chart-card">
+          <h3>Live Traffic &amp; Threat Flow</h3>
+          <div class="chart-wrap"><canvas id="trafficChartCanvas"></canvas></div>
+        </div>
+        <div class="chart-card">
+          <h3>Response Health</h3>
+          <div class="chart-wrap"><canvas id="statusChartCanvas"></canvas></div>
+        </div>
+      </div>`
+    );
+  }
+
+  const traffic = $("tab-traffic");
+  if (traffic) {
+    traffic.insertAdjacentHTML(
+      "afterbegin",
+      `<div class="chart-card" style="margin-bottom:18px">
+        <h3>Live Latency Fluctuation (ms)</h3>
+        <div class="chart-wrap"><canvas id="latencyChartCanvas"></canvas></div>
+      </div>`
+    );
+  }
+
+  setTimeout(() => drawLiveCharts(d), 30);
+};
