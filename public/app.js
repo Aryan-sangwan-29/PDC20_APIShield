@@ -522,3 +522,114 @@ renderWorkspaceTabs = function () {
 
   setTimeout(() => drawLiveCharts(d), 30);
 };
+
+let payloadBarChart = null;
+let storageGrowthChart = null;
+
+function drawStorageCharts(d) {
+  if (typeof Chart === "undefined") return;
+  const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+  const textCol = isDark ? "#cbd5e1" : "#334155";
+  const gridCol = isDark ? "rgba(148,163,184,0.12)" : "rgba(15,23,42,0.08)";
+
+  const logs = [...(d.logs || [])].reverse();
+  const labels = logs.length
+    ? logs.map((l, i) => {
+        const dt = l.created_at ? new Date(l.created_at) : null;
+        return dt && !isNaN(dt)
+          ? dt.toLocaleTimeString([], { hour12: false, minute: "2-digit", second: "2-digit" })
+          : `#${i + 1}`;
+      })
+    : ["Start"];
+
+  const bytesSeries = logs.length ? logs.map((l) => Number(l.payload_bytes || 0)) : [0];
+  let running = 0;
+  const cumulative = bytesSeries.map((b) => (running += b));
+
+  const pCanvas = $("payloadBarCanvas");
+  if (pCanvas) {
+    if (payloadBarChart) payloadBarChart.destroy();
+    payloadBarChart = new Chart(pCanvas, {
+      type: "bar",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "Payload Size (bytes)",
+            data: bytesSeries,
+            backgroundColor: "rgba(56, 189, 248, 0.72)",
+            borderColor: "#38bdf8",
+            borderWidth: 1,
+            borderRadius: 6,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: textCol } } },
+        scales: {
+          x: { ticks: { color: textCol, maxTicksLimit: 8 }, grid: { color: gridCol } },
+          y: { beginAtZero: true, ticks: { color: textCol }, grid: { color: gridCol } },
+        },
+      },
+    });
+  }
+
+  const gCanvas = $("storageGrowthCanvas");
+  if (gCanvas) {
+    if (storageGrowthChart) storageGrowthChart.destroy();
+    storageGrowthChart = new Chart(gCanvas, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "Total Stored Data (bytes)",
+            data: cumulative,
+            borderColor: "#34d399",
+            backgroundColor: "rgba(52, 211, 153, 0.2)",
+            fill: true,
+            tension: 0.35,
+            pointRadius: 3,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: textCol } } },
+        scales: {
+          x: { ticks: { color: textCol, maxTicksLimit: 8 }, grid: { color: gridCol } },
+          y: { beginAtZero: true, ticks: { color: textCol }, grid: { color: gridCol } },
+        },
+      },
+    });
+  }
+}
+
+const origRenderTabsForStorage = renderWorkspaceTabs;
+renderWorkspaceTabs = function () {
+  origRenderTabsForStorage();
+  const d = state.detail;
+  if (!d) return;
+
+  const storage = $("tab-storage");
+  if (storage) {
+    storage.insertAdjacentHTML(
+      "afterbegin",
+      `<div class="charts-grid">
+        <div class="chart-card">
+          <h3>Payload Size per Request (bytes)</h3>
+          <div class="chart-wrap"><canvas id="payloadBarCanvas"></canvas></div>
+        </div>
+        <div class="chart-card">
+          <h3>Cumulative Storage Growth (bytes)</h3>
+          <div class="chart-wrap"><canvas id="storageGrowthCanvas"></canvas></div>
+        </div>
+      </div>`
+    );
+  }
+
+  setTimeout(() => drawStorageCharts(d), 40);
+};
