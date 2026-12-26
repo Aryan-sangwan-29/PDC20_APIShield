@@ -350,3 +350,14 @@ $("themeBtn").addEventListener("click", () => {
 
 setTheme(localStorage.getItem("apishield_theme") || "dark");
 checkSession();
+
+// Live auto-refresh polling every 5s when workspace is open
+setInterval(async () => {
+  if (!state.user || !state.activeApiId) return;
+  const ws = $("workspace");
+  if (!ws || ws.classList.contains("hidden")) return;
+  try {
+    state.detail = await api(`/api/apis/${state.activeApiId}`);
+    renderWorkspaceTabs();
+  } catch {}
+}, 5000);
