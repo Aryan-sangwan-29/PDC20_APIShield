@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>APIShield — Multi-User API Control Plane</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <div class="bg-canvas" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="container nav-wrap">
+      <a class="brand" href="#top" id="brandBtn">
+        <span class="brand-dot"></span>
+        <span>APIShield</span>
+      </a>
+      <nav class="nav">
+        <a href="#fleet">APIs</a>
+        <a href="#register">Register</a>
+        <a href="#workspace">Workspace</a>
+      </nav>
+      <div class="nav-actions">
+        <button type="button" class="btn ghost" id="themeBtn">Light Mode</button>
+        <button type="button" class="btn ghost hidden" id="logoutBtn">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" id="top">
+    <section class="hero anim-rise">
+      <p class="kicker">MULTI-USER API OBSERVABILITY &amp; DEFENSE</p>
+      <h1>Every API deserves its own live command page.</h1>
+      <p class="subtitle">
+        Sign in as a client, register any external API URL, and open a dedicated workspace for traffic load,
+        error tracking, threat alerts, stored payloads, and team access.
+      </p>
+    </section>
+
+    <section id="authView" class="auth-panel anim-rise">
+      <div class="auth-copy">
+        <h2>Client Access</h2>
+        <p>Create an account or sign in. Every client gets isolated API cards, keys, and security logs.</p>
+      </div>
+      <form id="authForm" class="auth-form">
+        <div class="segmented">
+          <button type="button" class="seg active" data-mode="login">Login</button>
+          <button type="button" class="seg" data-mode="signup">Create User</button>
+        </div>
+        <input type="text" id="fullName" placeholder="Full Name" class="hidden" />
+        <input type="email" id="email" placeholder="client@domain.com" required />
+        <input type="password" id="password" placeholder="Password (min 6 chars)" required />
+        <button type="submit" class="btn primary">Continue</button>
+        <p class="msg" id="authMsg"></p>
+      </form>
+    </section>
+
+    <section id="appView" class="hidden">
+      <div class="session-bar">
+        <div>
+          <span class="label">Active Client</span>
+          <strong id="userBadge"></strong>
+        </div>
+        <div class="kpi-strip" id="globalKpis"></div>
+      </div>
+
+      <section id="fleetView" class="anim-rise">
+        <div class="section-head" id="register">
+          <div>
+            <h2>Register External API</h2>
+            <p>Paste any endpoint URL to generate a shield key and dedicated management page.</p>
+          </div>
+        </div>
+        <form id="createApiForm" class="create-row">
+          <input type="text" id="apiName" placeholder="API Name (e.g. Billing Service)" required />
+          <input type="url" id="apiUrl" placeholder="https://jsonplaceholder.typicode.com/posts" required />
+          <select id="apiEnv">
+            <option value="production">production</option>
+            <option value="staging">staging</option>
+            <option value="sandbox">sandbox</option>
+          </select>
+          <input type="number" id="apiRpm" value="120" min="5" max="100000" />
+          <button type="submit" class="btn primary">Create API</button>
+        </form>
+        <div id="keyNotice" class="key-notice hidden"></div>
+
+        <div class="section-head" id="fleet">
+          <div>
+            <h2>Managed API Cards</h2>
+            <p>Open Manage for dedicated pages, Edit to update URL/limits, or Delete to remove.</p>
+          </div>
+        </div>
+        <div id="cardsGrid" class="cards-grid"></div>
+      </section>
+
+      <section id="workspace" class="hidden anim-rise">
+        <div class="ws-head">
+          <button type="button" class="btn ghost" id="backBtn">← Back to Cards</button>
+          <div>
+            <h2 id="wsTitle"></h2>
+            <p class="subtitle-sm" id="wsMeta"></p>
+          </div>
+          <button type="button" class="btn primary" id="probeBtn">Send Test Probe</button>
+        </div>
+
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab active" data-tab="overview">Overview &amp; Alerts</button>
+          <button type="button" class="tab" data-tab="traffic">Traffic &amp; Load</button>
+          <button type="button" class="tab" data-tab="storage">Storage &amp; Data</button>
+          <button type="button" class="tab" data-tab="members">Members &amp; Quarantine</button>
+        </div>
+
+        <div id="tab-overview" class="tab-panel"></div>
+        <div id="tab-traffic" class="tab-panel hidden"></div>
+        <div id="tab-storage" class="tab-panel hidden"></div>
+        <div id="tab-members" class="tab-panel hidden"></div>
+      </section>
+    </section>
+  </main>
+
+  <div id="editModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3>Edit API Endpoint</h3>
+      <form id="editApiForm" class="stack">
+        <input type="hidden" id="editId" />
+        <label>Name <input type="text" id="editName" required /></label>
+        <label>Upstream URL <input type="url" id="editUrl" required /></label>
+        <label>Environment
+          <select id="editEnv">
+            <option value="production">production</option>
+            <option value="staging">staging</option>
+            <option value="sandbox">sandbox</option>
+          </select>
+        </label>
+        <label>RPM Limit <input type="number" id="editRpm" min="5" max="100000" required /></label>
+        <label class="check-row"><input type="checkbox" id="editWaf" /> Enable WAF Threat Inspection</label>
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" id="closeEditBtn">Cancel</button>
+          <button type="submit" class="btn primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>APIShield Control Plane · PDC20_APIShield</span>
+      <span>Multi-User Gateway · Neon PostgreSQL Ready</span>
+    </div>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
